@@ -11,29 +11,30 @@ async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv }
   // ── ANALIZAR ARCHIVO ────────────────────────────────────────────────────────
   if (tipo === "analizar_archivo") {
     const esImagen = mimeType.startsWith("image/");
+    const esPDF    = mimeType === "application/pdf";
+    const esDoc    = mimeType.includes("word") || mimeType.includes("officedocument") || fileName.endsWith(".docx") || fileName.endsWith(".doc");
 
     const prompt = `Analizá este archivo para una librería/imprenta argentina.
 Nombre: ${fileName}
 Tipo: ${mimeType}
-${esImagen ? "La imagen está adjunta." : "Es un documento (no podés verlo directamente)."}
+${(esImagen || esPDF || esDoc) ? "El contenido del archivo está adjunto." : "Es un documento (no podés verlo directamente)."}
 
 Respondé SOLO con JSON válido, sin markdown, así:
 {
-  "paginas": <número estimado de páginas>,
+  "paginas": <número REAL de páginas que ves en el documento, si es imagen poné 1>,
   "tieneColor": <true si tiene fotos/colores, false si es solo texto negro>,
   "respuesta": "<mensaje amigable en español para el cliente, máximo 2 líneas, mencioná el archivo y cuántas páginas detectaste>"
 }
 
-Para imágenes: tieneColor=true casi siempre. paginas=1.
-Para PDFs de texto: tieneColor=false generalmente, estimá páginas por el tamaño.
-Para documentos Word: estimá 1 página cada 30KB.`;
+Para imágenes: tieneColor=true. paginas=1.
+Para documentos: contá las páginas con precisión. Si no podés ver el contenido, estimá 1 página cada 30KB.`;
 
     const parts = [{ text: prompt }];
 
-    if (esImagen && buffer) {
+    if ((esImagen || esPDF || esDoc) && buffer) {
       parts.push({
         inline_data: {
-          mime_type: mimeType,
+          mime_type: esDoc ? "application/pdf" : mimeType, // Truco: Gemini analiza mejor docs si se le dice que son PDF o similar
           data: buffer.toString("base64"),
         },
       });
