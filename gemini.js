@@ -4,7 +4,7 @@
 const axios = require("axios");
 
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
-const MODEL = "gemini-1.5-flash";
+const MODEL = "gemini-1.5-flash-latest";
 
 async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv }) {
 
@@ -14,27 +14,25 @@ async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv }
     const esPDF    = mimeType === "application/pdf";
     const esDoc    = mimeType.includes("word") || mimeType.includes("officedocument") || fileName.endsWith(".docx") || fileName.endsWith(".doc");
 
-    const prompt = `Analizá este archivo para una librería/imprenta argentina.
+    const prompt = `Analizá este archivo para una imprenta.
 Nombre: ${fileName}
 Tipo: ${mimeType}
-${(esImagen || esPDF || esDoc) ? "El contenido del archivo está adjunto." : "Es un documento (no podés verlo directamente)."}
 
-Respondé SOLO con JSON válido, sin markdown, así:
+Respondé SOLO con JSON válido, así:
 {
-  "paginas": <número REAL de páginas que ves en el documento, si es imagen poné 1>,
-  "tieneColor": <true si tiene fotos/colores, false si es solo texto negro>,
-  "respuesta": "<mensaje amigable en español para el cliente, máximo 2 líneas, mencioná el archivo y cuántas páginas detectaste>"
+  "paginas": <total de páginas>,
+  "tieneColor": <true o false>,
+  "respuesta": "<mensaje corto>"
 }
 
-Para imágenes: tieneColor=true. paginas=1.
-Para documentos: contá las páginas con precisión. Si no podés ver el contenido, estimá 1 página cada 30KB.`;
+IMPORTANTE: Contá las páginas del documento adjunto.`;
 
     const parts = [{ text: prompt }];
 
     if ((esImagen || esPDF || esDoc) && buffer) {
       parts.push({
         inline_data: {
-          mime_type: esDoc ? "application/pdf" : mimeType, // Truco: Gemini analiza mejor docs si se le dice que son PDF o similar
+          mime_type: esPDF ? "application/pdf" : (esImagen ? mimeType : "application/pdf"),
           data: buffer.toString("base64"),
         },
       });
@@ -42,36 +40,24 @@ Para documentos: contá las páginas con precisión. Si no podés ver el conteni
 
     const res = await callGemini(parts);
     try {
-      // Limpiar posible markdown del JSON
+      // Limpiar markdown
       const jsonStr = res.replace(/```json|```/gi, "").trim();
       return JSON.parse(jsonStr);
     } catch (e) {
-      console.error("Error parseando JSON de Gemini:", e, res);
       return {
         paginas: 1,
         tieneColor: esImagen,
-        respuesta: `Recibí tu archivo "${fileName}" ✅\n¿Lo querés en color o blanco y negro?`,
+        respuesta: `Recibí "${fileName}" ✅ ¿Color o B&N?`,
       };
     }
   }
 
   // ── RESPONDER CONSULTA LIBRE ────────────────────────────────────────────────
   if (tipo === "responder_consulta") {
-    const prompt = `Sos PrintBot, agente IA de una librería argentina. Hablás en español rioplatense, sos amable.
-Estado actual del pedido:
-- Archivo: ${conv.archivo?.nombre}
-- Color: ${conv.color}
-- Tamaño: ${conv.tamaño}
-- Copias: ${conv.copias}
-- Total: $${conv.precio?.total?.toLocaleString("es-AR")}
-- Estado: ${conv.estado}
-- Link pago: ${conv.linkPago}
-
-El cliente dice: "${texto}"
-
-Respondé brevemente (máximo 3 líneas). Si pregunta por el precio, confirmalo.
-Si dice que ya pagó, avisale que vas a verificar. Si pregunta cuándo estará listo, decí que
-depende de la cola pero que lo avisás por este chat. No inventes información.`;
+    const prompt = `Sos PrintBot, agente IA de una librería.
+Estado: ${conv.estado}
+Cliente dice: "${texto}"
+Respondé brevemente.`;
 
     const respuesta = await callGemini([{ text: prompt }]);
     return { respuesta };
