@@ -5,7 +5,7 @@
 require("dotenv").config();
 const express = require("express");
 const axios   = require("axios");
-const { procesarMensaje } = require("./claude");
+const { procesarMensaje } = require("./gemini");
 const { guardarPedido, actualizarPedido, obtenerConversacion, guardarConversacion } = require("./firebase");
 const { generarLinkPago } = require("./mercadopago");
 const { imprimirArchivo } = require("./printer");
@@ -329,16 +329,25 @@ async function descargarMedia(mediaId) {
 }
 
 async function enviarMensaje(to, texto) {
-  await axios.post(
-    `https://graph.facebook.com/v18.0/${PHONE_NUMBER_ID}/messages`,
-    {
-      messaging_product: "whatsapp",
-      to,
-      type: "text",
-      text: { body: texto },
-    },
-    { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" } }
-  );
+  try {
+    await axios.post(
+      `https://graph.facebook.com/v18.0/${PHONE_NUMBER_ID}/messages`,
+      {
+        messaging_product: "whatsapp",
+        to,
+        type: "text",
+        text: { body: texto },
+      },
+      { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" } }
+    );
+  } catch (err) {
+    if (err.response) {
+      console.error("🔴 ERROR DE META:", JSON.stringify(err.response.data, null, 2));
+    } else {
+      console.error("❌ Error enviando mensaje:", err.message);
+    }
+    throw err;
+  }
 }
 
 async function enviarBotones(to, cuerpo, botones) {
