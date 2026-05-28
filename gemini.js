@@ -4,7 +4,7 @@
 const axios = require("axios");
 
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
-const MODEL = "gemini-1.5-flash-latest";
+const MODEL = "gemini-1.5-flash";
 
 async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv, paginasForzadas }) {
 
@@ -21,19 +21,18 @@ ${paginasForzadas ? `El documento tiene exactamente ${paginasForzadas} páginas.
 
 Respondé SOLO con JSON válido, así:
 {
-  "paginas": ${paginasForzadas || "<total de páginas>"},
+  "paginas": ${paginasForzadas || 1},
   "tieneColor": <true o false>,
-  "respuesta": "<mensaje corto y amigable mencionando las páginas detectadas y preguntando si quiere color o b&n>"
-}
-
-IMPORTANTE: Si no te doy las páginas, contalas vos analizando el archivo adjunto.`;
+  "respuesta": "Recibí tu archivo con ${paginasForzadas || 1} páginas. ¿Lo querés a color o blanco y negro?"
+}`;
 
     const parts = [{ text: prompt }];
 
-    if ((esImagen || esPDF || esDoc) && buffer) {
+    // Solo mandamos imagen para detectar color, para PDF ya tenemos las páginas exactas
+    if (esImagen && buffer) {
       parts.push({
         inline_data: {
-          mime_type: esPDF ? "application/pdf" : (esImagen ? mimeType : "application/pdf"),
+          mime_type: mimeType,
           data: buffer.toString("base64"),
         },
       });
@@ -41,14 +40,13 @@ IMPORTANTE: Si no te doy las páginas, contalas vos analizando el archivo adjunt
 
     const res = await callGemini(parts);
     try {
-      // Limpiar markdown
       const jsonStr = res.replace(/```json|```/gi, "").trim();
       return JSON.parse(jsonStr);
     } catch (e) {
       return {
-        paginas: 1,
+        paginas: paginasForzadas || 1,
         tieneColor: esImagen,
-        respuesta: `Recibí "${fileName}" ✅ ¿Color o B&N?`,
+        respuesta: `Recibí "${fileName}" (${paginasForzadas || 1} pág) ✅ ¿Color o B&N?`,
       };
     }
   }
@@ -73,7 +71,7 @@ CONSEJOS PARA RESPONDER:
 }
 
 async function callGemini(parts) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`;
+  const url = `https://generativelanguage.googleapis.com/v1/models/${MODEL}:generateContent?key=${GEMINI_KEY}`;
 
   const body = {
     contents: [{ parts }],
