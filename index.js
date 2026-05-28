@@ -44,7 +44,13 @@ app.post("/webhook", async (req, res) => {
     if (!value?.messages) return;
 
     const msg    = value.messages[0];
-    const from   = msg.from;           // número del cliente ej: 549111234567
+    let from     = msg.from;           // número del cliente ej: 549111234567
+
+    // Normalización para Argentina (Meta suele enviar 549... pero espera 54... en el envío)
+    if (from.startsWith("549")) {
+      from = "54" + from.substring(3);
+    }
+
     const nombre = value.contacts?.[0]?.profile?.name || "Cliente";
 
     console.log(`📲 Mensaje de ${nombre} (${from}):`, msg.type);
