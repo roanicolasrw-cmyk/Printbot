@@ -1,37 +1,21 @@
 // ============================================================
-// claude.js — Agente IA con Anthropic
+// gemini.js — Agente IA con Google Gemini
 // ============================================================
 const axios = require("axios");
 
-const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY;
+const GEMINI_KEY = process.env.GEMINI_API_KEY;
+const MODEL = "gemini-1.5-flash";
 
 async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv }) {
 
   // ── ANALIZAR ARCHIVO ────────────────────────────────────────────────────────
   if (tipo === "analizar_archivo") {
     const esImagen = mimeType.startsWith("image/");
-    const esPDF    = mimeType === "application/pdf";
 
-    // Construir mensaje multimodal si es imagen
-    const content = [];
-
-    if (esImagen && buffer) {
-      content.push({
-        type: "image",
-        source: {
-          type:       "base64",
-          media_type: mimeType,
-          data:       buffer.toString("base64"),
-        },
-      });
-    }
-
-    content.push({
-      type: "text",
-      text: `Analizá este archivo para una librería/imprenta argentina.
+    const prompt = `Analizá este archivo para una librería/imprenta argentina.
 Nombre: ${fileName}
 Tipo: ${mimeType}
-${esImagen ? "La imagen está adjunta arriba." : "Es un documento (no podés verlo directamente)."}
+${esImagen ? "La imagen está adjunta." : "Es un documento (no podés verlo directamente)."}
 
 Respondé SOLO con JSON válido, sin markdown, así:
 {
@@ -42,14 +26,26 @@ Respondé SOLO con JSON válido, sin markdown, así:
 
 Para imágenes: tieneColor=true casi siempre. paginas=1.
 Para PDFs de texto: tieneColor=false generalmente, estimá páginas por el tamaño.
-Para documentos Word: estimá 1 página cada 30KB.`,
-    });
+Para documentos Word: estimá 1 página cada 30KB.`;
 
-    const res = await callClaude(content, "Sos el agente IA de una librería argentina. Respondés SOLO con JSON válido.");
+    const parts = [{ text: prompt }];
+
+    if (esImagen && buffer) {
+      parts.push({
+        inline_data: {
+          mime_type: mimeType,
+          data: buffer.toString("base64"),
+        },
+      });
+    }
+
+    const res = await callGemini(parts);
     try {
-      return JSON.parse(res);
-    } catch {
-      // Si falla el parse, retornar valores por defecto
+      // Limpiar posible markdown del JSON
+      const jsonStr = res.replace(/```json|```/gi, "").trim();
+      return JSON.parse(jsonStr);
+    } catch (e) {
+      console.error("Error parseando JSON de Gemini:", e, res);
       return {
         paginas: 1,
         tieneColor: esImagen,
@@ -72,35 +68,41 @@ Estado actual del pedido:
 
 El cliente dice: "${texto}"
 
-Respondé brevemente (máximo 3 líneas). Si pregunta por el precio, confirmalo. 
-Si dice que ya pagó, avisale que vas a verificar. Si pregunta cuándo estará listo, decí que 
+Respondé brevemente (máximo 3 líneas). Si pregunta por el precio, confirmalo.
+Si dice que ya pagó, avisale que vas a verificar. Si pregunta cuándo estará listo, decí que
 depende de la cola pero que lo avisás por este chat. No inventes información.`;
 
-    const respuesta = await callClaude([{ type: "text", text: prompt }]);
+    const respuesta = await callGemini([{ text: prompt }]);
     return { respuesta };
   }
 }
 
-async function callClaude(content, systemPrompt = "") {
-  const body = {
-    model: "claude-sonnet-4-20250514",
-    max_tokens: 500,
-    messages: [{ role: "user", content }],
-  };
-  if (systemPrompt) body.system = systemPrompt;
+async function callGemini(parts) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`;
 
-  const res = await axios.post(
-    "https://api.anthropic.com/v1/messages",
-    body,
-    {
-      headers: {
-        "x-api-key":         ANTHROPIC_KEY,
-        "anthropic-version": "2023-06-01",
-        "Content-Type":      "application/json",
-      },
+  const body = {
+    contents: [{ parts }],
+    generationConfig: {
+        temperature: 0.4,
+        topK: 32,
+        topP: 1,
+        maxOutputTokens: 1024,
     }
-  );
-  return res.data.content[0].text;
+  };
+
+  try {
+    const res = await axios.post(url, body, {
+      headers: { "Content-Type": "application/json" }
+    });
+
+    if (res.data.candidates && res.data.candidates[0].content) {
+      return res.data.candidates[0].content.parts[0].text;
+    }
+    throw new Error("Respuesta inválida de Gemini");
+  } catch (err) {
+    console.error("Error calling Gemini:", err.response?.data || err.message);
+    return "Lo siento, tuve un error al procesar tu mensaje.";
+  }
 }
 
 module.exports = { procesarMensaje };
