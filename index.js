@@ -6,6 +6,7 @@ require("dotenv").config();
 const express = require("express");
 const axios   = require("axios");
 const { procesarMensaje } = require("./gemini");
+const pdf = require("pdf-parse");
 const { guardarPedido, actualizarPedido, obtenerConversacion, guardarConversacion, obtenerPedidos } = require("./firebase");
 const { generarLinkPago } = require("./mercadopago");
 const { imprimirArchivo } = require("./printer");
@@ -91,6 +92,17 @@ app.post("/webhook", async (req, res) => {
       const fileBuffer = await descargarMedia(mediaId);
       console.log(`✅ Archivo descargado. Tamaño: ${fileBuffer.length} bytes`);
 
+      let paginasContadas = null;
+      if (mimeType === "application/pdf") {
+        try {
+          const data = await pdf(fileBuffer);
+          paginasContadas = data.numpages;
+          console.log(`📄 PDF Parse detectó: ${paginasContadas} páginas`);
+        } catch (e) {
+          console.error("Error al parsear PDF:", e);
+        }
+      }
+
       console.log(`🤖 Analizando con Gemini...`);
       // Analizar el archivo con Gemini
       const analisis = await procesarMensaje({
@@ -99,6 +111,7 @@ app.post("/webhook", async (req, res) => {
         mimeType,
         fileName,
         conv,
+        paginasForzadas: paginasContadas,
       });
       console.log(`✅ Análisis completado:`, analisis);
 

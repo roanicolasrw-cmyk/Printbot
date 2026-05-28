@@ -6,7 +6,7 @@ const axios = require("axios");
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
 const MODEL = "gemini-1.5-flash-latest";
 
-async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv }) {
+async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv, paginasForzadas }) {
 
   // ── ANALIZAR ARCHIVO ────────────────────────────────────────────────────────
   if (tipo === "analizar_archivo") {
@@ -17,15 +17,16 @@ async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv }
     const prompt = `Analizá este archivo para una imprenta.
 Nombre: ${fileName}
 Tipo: ${mimeType}
+${paginasForzadas ? `El documento tiene exactamente ${paginasForzadas} páginas.` : ""}
 
 Respondé SOLO con JSON válido, así:
 {
-  "paginas": <total de páginas>,
+  "paginas": ${paginasForzadas || "<total de páginas>"},
   "tieneColor": <true o false>,
-  "respuesta": "<mensaje corto>"
+  "respuesta": "<mensaje corto y amigable mencionando las páginas detectadas y preguntando si quiere color o b&n>"
 }
 
-IMPORTANTE: Contá las páginas del documento adjunto.`;
+IMPORTANTE: Si no te doy las páginas, contalas vos analizando el archivo adjunto.`;
 
     const parts = [{ text: prompt }];
 
@@ -54,10 +55,17 @@ IMPORTANTE: Contá las páginas del documento adjunto.`;
 
   // ── RESPONDER CONSULTA LIBRE ────────────────────────────────────────────────
   if (tipo === "responder_consulta") {
-    const prompt = `Sos PrintBot, agente IA de una librería.
+    const prompt = `Sos PrintBot, agente IA de una librería argentina (hablá en criollo).
 Estado: ${conv.estado}
-Cliente dice: "${texto}"
-Respondé brevemente.`;
+Archivo: ${conv.archivo?.nombre} (${conv.archivo?.paginas} pág)
+Config actual: ${conv.tamaño}, ${conv.color}, ${conv.copias} copias.
+
+El cliente dice: "${texto}"
+
+CONSEJOS PARA RESPONDER:
+- Si pregunta por el tamaño de hoja: Explicá que si es un PDF, nosotros lo "escalamos" para que entre en el tamaño elegido (A4, A3, etc.).
+- Si es un Word: Mencioná que cambiar el tamaño de hoja puede mover los márgenes y cambiar la cantidad de páginas.
+- Respondé brevemente (máximo 3 líneas). Sea amable y servicial.`;
 
     const respuesta = await callGemini([{ text: prompt }]);
     return { respuesta };
