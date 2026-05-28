@@ -58,6 +58,7 @@ app.post("/webhook", async (req, res) => {
     console.log(`📲 Mensaje de ${nombre} (${from}):`, msg.type);
 
     // Cargar historial de conversación desde Firebase
+    console.log(`🔍 Buscando conversación para ${from}...`);
     const conv = await obtenerConversacion(from) || {
       estado: "esperando_archivo",  // estados: esperando_archivo | preguntando_color | preguntando_tamaño | preguntando_copias | esperando_pago | pagado
       archivo: null,
@@ -69,9 +70,16 @@ app.post("/webhook", async (req, res) => {
       nombre,
     };
     conv.nombre = nombre;
+    console.log(`📌 Estado actual: ${conv.estado}`);
 
     // ── RECIBIR ARCHIVO ──────────────────────────────────────────────────────
-    if (["document", "image"].includes(msg.type) && conv.estado === "esperando_archivo") {
+    if (["document", "image"].includes(msg.type)) {
+      console.log(`📎 Procesando archivo recibido...`);
+      if (conv.estado !== "esperando_archivo") {
+        console.log(`⚠️ Advertencia: Recibido archivo en estado ${conv.estado}. Forzando reinicio de flujo.`);
+        conv.estado = "esperando_archivo";
+      }
+
       const media = msg[msg.type];
       const mediaId  = media.id;
       const mimeType = media.mime_type;
