@@ -77,10 +77,14 @@ app.post("/webhook", async (req, res) => {
       const mimeType = media.mime_type;
       const fileName = media.filename || `archivo.${mimeType.split("/")[1]}`;
 
+      console.log(`📥 Descargando archivo ${fileName} (ID: ${mediaId})...`);
+
       // Descargar archivo de Meta
       const fileBuffer = await descargarMedia(mediaId);
+      console.log(`✅ Archivo descargado. Tamaño: ${fileBuffer.length} bytes`);
 
-      // Analizar el archivo con Claude
+      console.log(`🤖 Analizando con Gemini...`);
+      // Analizar el archivo con Gemini
       const analisis = await procesarMensaje({
         tipo: "analizar_archivo",
         buffer: fileBuffer,
@@ -88,6 +92,7 @@ app.post("/webhook", async (req, res) => {
         fileName,
         conv,
       });
+      console.log(`✅ Análisis completado:`, analisis);
 
       conv.archivo = {
         id: mediaId,
@@ -99,7 +104,10 @@ app.post("/webhook", async (req, res) => {
       };
       conv.estado = "preguntando_color";
 
+      console.log(`💾 Guardando conversación...`);
       await guardarConversacion(from, conv);
+
+      console.log(`📤 Enviando respuesta al cliente...`);
       await enviarMensaje(from, analisis.respuesta);
 
       // Notificar al admin
