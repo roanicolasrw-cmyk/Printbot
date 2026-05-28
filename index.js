@@ -1,0 +1,432 @@
+// ============================================================
+// PrintBot Real — Servidor Principal
+// Express + WhatsApp Cloud API Webhook
+// ============================================================
+require("dotenv").config();
+const express = require("express");
+const axios   = require("axios");
+const { procesarMensaje } = require("./claude");
+const { guardarPedido, actualizarPedido, obtenerConversacion, guardarConversacion } = require("./firebase");
+const { generarLinkPago } = require("./mercadopago");
+const { imprimirArchivo } = require("./printer");
+
+const app  = express();
+app.use(express.json());
+
+const WHATSAPP_TOKEN    = process.env.WHATSAPP_TOKEN;
+const PHONE_NUMBER_ID   = process.env.PHONE_NUMBER_ID;
+const VERIFY_TOKEN      = process.env.WEBHOOK_VERIFY_TOKEN;
+
+// ── VERIFICACIÓN DEL WEBHOOK (Meta lo llama 1 vez al registrar) ──────────────
+app.get("/webhook", (req, res) => {
+  const mode      = req.query["hub.mode"];
+  const token     = req.query["hub.verify_token"];
+  const challenge = req.query["hub.challenge"];
+  if (mode === "subscribe" && token === VERIFY_TOKEN) {
+    console.log("✅ Webhook verificado");
+    res.status(200).send(challenge);
+  } else {
+    res.sendStatus(403);
+  }
+});
+
+// ── RECIBIR MENSAJES DE WHATSAPP ─────────────────────────────────────────────
+app.post("/webhook", async (req, res) => {
+  res.sendStatus(200); // siempre responder 200 rápido a Meta
+
+  try {
+    const body = req.body;
+    if (body.object !== "whatsapp_business_account") return;
+
+    const entry   = body.entry?.[0];
+    const changes = entry?.changes?.[0];
+    const value   = changes?.value;
+    if (!value?.messages) return;
+
+    const msg    = value.messages[0];
+    const from   = msg.from;           // número del cliente ej: 549111234567
+    const nombre = value.contacts?.[0]?.profile?.name || "Cliente";
+
+    console.log(`📲 Mensaje de ${nombre} (${from}):`, msg.type);
+
+    // Cargar historial de conversación desde Firebase
+    const conv = await obtenerConversacion(from) || {
+      estado: "esperando_archivo",  // estados: esperando_archivo | preguntando_color | preguntando_tamaño | preguntando_copias | esperando_pago | pagado
+      archivo: null,
+      color: null,
+      tamaño: null,
+      copias: null,
+      precio: null,
+      linkPago: null,
+      nombre,
+    };
+    conv.nombre = nombre;
+
+    // ── RECIBIR ARCHIVO ──────────────────────────────────────────────────────
+    if (["document", "image"].includes(msg.type) && conv.estado === "esperando_archivo") {
+      const media = msg[msg.type];
+      const mediaId  = media.id;
+      const mimeType = media.mime_type;
+      const fileName = media.filename || `archivo.${mimeType.split("/")[1]}`;
+
+      // Descargar archivo de Meta
+      const fileBuffer = await descargarMedia(mediaId);
+
+      // Analizar el archivo con Claude
+      const analisis = await procesarMensaje({
+        tipo: "analizar_archivo",
+        buffer: fileBuffer,
+        mimeType,
+        fileName,
+        conv,
+      });
+
+      conv.archivo = {
+        id: mediaId,
+        nombre: fileName,
+        mime: mimeType,
+        paginas: analisis.paginas || 1,
+        tieneColor: analisis.tieneColor,
+        buffer: fileBuffer.toString("base64"), // guardamos para imprimir después
+      };
+      conv.estado = "preguntando_color";
+
+      await guardarConversacion(from, conv);
+      await enviarMensaje(from, analisis.respuesta);
+
+      // Enviar botones de respuesta rápida
+      await enviarBotones(from,
+        `¿Cómo querés imprimirlo?`,
+        [
+          { id: "color",    title: "🎨 Color" },
+          { id: "bn",       title: "⬛ Blanco y negro" },
+        ]
+      );
+      return;
+    }
+
+    // ── PROCESAR RESPUESTAS DE TEXTO / BOTONES ───────────────────────────────
+    let textoUsuario = "";
+    if (msg.type === "text") {
+      textoUsuario = msg.text.body.toLowerCase().trim();
+    } else if (msg.type === "interactive") {
+      // Respuesta a botón
+      textoUsuario = msg.interactive?.button_reply?.id || msg.interactive?.list_reply?.id || "";
+    }
+
+    // ── FLUJO SEGÚN ESTADO ───────────────────────────────────────────────────
+
+    // ESTADO: esperando color
+    if (conv.estado === "preguntando_color") {
+      const esColor = textoUsuario.includes("color") || textoUsuario === "color";
+      const esBN    = textoUsuario.includes("blanco") || textoUsuario.includes("negro") || textoUsuario === "bn";
+      if (!esColor && !esBN) {
+        await enviarMensaje(from, "Por favor elegí una opción 👇");
+        await enviarBotones(from, "¿Color o blanco y negro?", [
+          { id: "color", title: "🎨 Color" },
+          { id: "bn",    title: "⬛ Blanco y negro" },
+        ]);
+        return;
+      }
+      conv.color  = esColor ? "color" : "bn";
+      conv.estado = "preguntando_tamaño";
+      await guardarConversacion(from, conv);
+
+      await enviarMensaje(from, `Perfecto, ${esColor ? "color 🎨" : "blanco y negro ⬛"}.\n\n¿Qué tamaño necesitás?`);
+      await enviarListaTamaños(from);
+      return;
+    }
+
+    // ESTADO: esperando tamaño
+    if (conv.estado === "preguntando_tamaño") {
+      const tamaños = { a4: "A4", a3: "A3", legal: "Legal", foto_10x15: "Foto 10x15", foto_13x18: "Foto 13x18" };
+      const tam = tamaños[textoUsuario] || (
+        textoUsuario.includes("a4") ? "A4" :
+        textoUsuario.includes("a3") ? "A3" :
+        textoUsuario.includes("legal") ? "Legal" :
+        textoUsuario.includes("10x15") ? "Foto 10x15" :
+        textoUsuario.includes("13x18") ? "Foto 13x18" : null
+      );
+      if (!tam) {
+        await enviarMensaje(from, "Elegí el tamaño por favor 👇");
+        await enviarListaTamaños(from);
+        return;
+      }
+      conv.tamaño = tam;
+      conv.estado = "preguntando_copias";
+      await guardarConversacion(from, conv);
+      await enviarMensaje(from, `Tamaño ${tam} ✅\n\n¿Cuántas copias necesitás? Escribí el número.`);
+      return;
+    }
+
+    // ESTADO: esperando copias
+    if (conv.estado === "preguntando_copias") {
+      const num = parseInt(textoUsuario.replace(/\D/g, ""));
+      if (!num || num < 1 || num > 10000) {
+        await enviarMensaje(from, "Escribí un número de copias válido (ej: 1, 5, 50)");
+        return;
+      }
+      conv.copias = num;
+
+      // Calcular precio
+      const { precioUnit, total } = calcularPrecio(conv.tamaño, conv.color, conv.archivo?.paginas || 1, num);
+      conv.precio = { precioUnit, total };
+
+      // Generar link de Mercado Pago
+      const linkPago = await generarLinkPago({
+        titulo: `Impresión ${conv.tamaño} ${conv.color === "color" ? "Color" : "B&N"} × ${num} cop.`,
+        monto: total,
+        descripcion: `Archivo: ${conv.archivo?.nombre} | ${conv.archivo?.paginas} pág × ${num} cop ${conv.color === "color" ? "color" : "B&N"} ${conv.tamaño}`,
+        nombreCliente: nombre,
+        telefono: from,
+      });
+      conv.linkPago = linkPago;
+      conv.estado   = "esperando_pago";
+
+      await guardarConversacion(from, conv);
+
+      // Guardar pedido en Firebase
+      const pedidoId = await guardarPedido({
+        cliente: { nombre, telefono: from },
+        archivo: { nombre: conv.archivo.nombre, paginas: conv.archivo.paginas, mime: conv.archivo.mime },
+        config:  { color: conv.color, tamaño: conv.tamaño, copias: num },
+        precio:  { unitario: precioUnit, total },
+        linkPago,
+        estado: "esperando_pago",
+        creadoEn: new Date().toISOString(),
+      });
+      conv.pedidoId = pedidoId;
+      await guardarConversacion(from, conv);
+
+      // Enviar resumen + link de pago
+      const resumen = buildResumenPago(conv, precioUnit, total, linkPago);
+      await enviarMensaje(from, resumen);
+      return;
+    }
+
+    // ESTADO: esperando pago
+    if (conv.estado === "esperando_pago") {
+      // El cliente puede preguntar algo
+      const resp = await procesarMensaje({
+        tipo: "responder_consulta",
+        texto: textoUsuario,
+        conv,
+      });
+      await enviarMensaje(from, resp.respuesta);
+
+      // Si el cliente manda "listo" o "pague" o "pagué"
+      if (/pagu[eé]|pag[uo]|listo|pagado/.test(textoUsuario)) {
+        await enviarMensaje(from, "✅ ¡Gracias! Estamos verificando tu pago. En cuanto se confirme, imprimimos y te avisamos 🖨️");
+      }
+      return;
+    }
+
+    // Sin archivo y sin estado claro → saludar
+    if (conv.estado === "esperando_archivo") {
+      await enviarMensaje(from,
+        `¡Hola ${nombre}! 👋 Soy PrintBot, el sistema de impresión de la librería.\n\nMandame el archivo que querés imprimir (PDF, imagen, Word, etc.) y te ayudo con todo 📎`
+      );
+      return;
+    }
+
+  } catch (err) {
+    console.error("Error en webhook:", err);
+  }
+});
+
+// ── WEBHOOK DE MERCADO PAGO (confirmar pagos) ─────────────────────────────────
+app.post("/mp-webhook", async (req, res) => {
+  res.sendStatus(200);
+  try {
+    const { type, data } = req.body;
+    if (type !== "payment") return;
+
+    // Obtener datos del pago
+    const pagoRes = await axios.get(
+      `https://api.mercadopago.com/v1/payments/${data.id}`,
+      { headers: { Authorization: `Bearer ${process.env.MP_ACCESS_TOKEN}` } }
+    );
+    const pago = pagoRes.data;
+
+    if (pago.status !== "approved") return;
+
+    // Buscar pedido por external_reference (teléfono del cliente)
+    const telefono    = pago.external_reference;
+    const conv        = await obtenerConversacion(telefono);
+    if (!conv || conv.estado !== "esperando_pago") return;
+
+    console.log(`💰 Pago aprobado de ${telefono}: $${pago.transaction_amount}`);
+
+    conv.estado   = "pagado";
+    conv.pagoId   = data.id;
+    await guardarConversacion(telefono, conv);
+    await actualizarPedido(conv.pedidoId, { estado: "imprimiendo", pagoId: data.id });
+
+    // Notificar al cliente
+    await enviarMensaje(telefono,
+      `✅ *¡Pago confirmado!* $${pago.transaction_amount.toLocaleString("es-AR")}\n\n🖨️ Estamos imprimiendo tu pedido ahora mismo.\nTe avisamos cuando esté listo para retirar 📦`
+    );
+
+    // Enviar a imprimir
+    const fileBuffer = Buffer.from(conv.archivo.buffer, "base64");
+    await imprimirArchivo({
+      buffer:   fileBuffer,
+      mimeType: conv.archivo.mime,
+      nombre:   conv.archivo.nombre,
+      color:    conv.color === "color",
+      copias:   conv.copias,
+      tamaño:   conv.tamaño,
+    });
+
+    await actualizarPedido(conv.pedidoId, { estado: "imprimiendo" });
+
+    // Después de "imprimir" avisar listo (en producción vendría del evento de la impresora)
+    setTimeout(async () => {
+      const mins = Math.ceil((conv.archivo.paginas * conv.copias) / 10) * 2;
+      await enviarMensaje(telefono,
+        `🎉 *¡Tu pedido está listo!*\n📄 ${conv.archivo.nombre}\n📦 ${conv.copias} cop. ${conv.color === "color" ? "color" : "B&N"} ${conv.tamaño}\n\nPasá a retirar cuando quieras. ¡Gracias! 🙏`
+      );
+      await actualizarPedido(conv.pedidoId, { estado: "listo", listoEn: new Date().toISOString() });
+    }, Math.max(30000, conv.archivo.paginas * conv.copias * 1000)); // 1 seg por hoja mínimo 30s
+
+  } catch (err) {
+    console.error("Error MP webhook:", err);
+  }
+});
+
+// ── PANEL WEB (ver pedidos) ───────────────────────────────────────────────────
+app.get("/", (req, res) => {
+  res.send(`
+    <html><head><title>PrintBot</title>
+    <meta charset="utf-8">
+    <style>body{font-family:sans-serif;padding:20px;background:#0f0f0f;color:#eee}
+    h1{color:#25D366} code{background:#1a1a1a;padding:4px 8px;border-radius:4px}</style>
+    </head><body>
+    <h1>🖨️ PrintBot Server</h1>
+    <p>✅ Servidor funcionando</p>
+    <p>Webhook URL: <code>POST /webhook</code></p>
+    <p>MP Webhook: <code>POST /mp-webhook</code></p>
+    </body></html>
+  `);
+});
+
+// ── HELPERS ──────────────────────────────────────────────────────────────────
+
+async function descargarMedia(mediaId) {
+  // 1. Obtener URL del archivo
+  const urlRes = await axios.get(
+    `https://graph.facebook.com/v18.0/${mediaId}`,
+    { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` } }
+  );
+  const mediaUrl = urlRes.data.url;
+
+  // 2. Descargar el archivo binario
+  const fileRes = await axios.get(mediaUrl, {
+    headers:      { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
+    responseType: "arraybuffer",
+  });
+  return Buffer.from(fileRes.data);
+}
+
+async function enviarMensaje(to, texto) {
+  await axios.post(
+    `https://graph.facebook.com/v18.0/${PHONE_NUMBER_ID}/messages`,
+    {
+      messaging_product: "whatsapp",
+      to,
+      type: "text",
+      text: { body: texto },
+    },
+    { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" } }
+  );
+}
+
+async function enviarBotones(to, cuerpo, botones) {
+  await axios.post(
+    `https://graph.facebook.com/v18.0/${PHONE_NUMBER_ID}/messages`,
+    {
+      messaging_product: "whatsapp",
+      to,
+      type: "interactive",
+      interactive: {
+        type: "button",
+        body: { text: cuerpo },
+        action: {
+          buttons: botones.map(b => ({
+            type: "reply",
+            reply: { id: b.id, title: b.title },
+          })),
+        },
+      },
+    },
+    { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" } }
+  );
+}
+
+async function enviarListaTamaños(to) {
+  await axios.post(
+    `https://graph.facebook.com/v18.0/${PHONE_NUMBER_ID}/messages`,
+    {
+      messaging_product: "whatsapp",
+      to,
+      type: "interactive",
+      interactive: {
+        type: "list",
+        body: { text: "Seleccioná el tamaño de hoja:" },
+        action: {
+          button: "Ver tamaños",
+          sections: [{
+            title: "Tamaños disponibles",
+            rows: [
+              { id: "a4",        title: "A4",         description: "21 × 29.7 cm (el más común)" },
+              { id: "a3",        title: "A3",         description: "29.7 × 42 cm (doble A4)" },
+              { id: "legal",     title: "Legal",      description: "21.6 × 35.6 cm" },
+              { id: "foto_10x15",title: "Foto 10×15", description: "Tamaño foto estándar" },
+              { id: "foto_13x18",title: "Foto 13×18", description: "Foto grande" },
+            ],
+          }],
+        },
+      },
+    },
+    { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" } }
+  );
+}
+
+function calcularPrecio(tamaño, color, paginas, copias) {
+  const tabla = {
+    "A4":       { bn: 100,  color: 350 },
+    "A3":       { bn: 180,  color: 600 },
+    "Legal":    { bn: 120,  color: 400 },
+    "Foto 10x15": { bn: 200, color: 250 },
+    "Foto 13x18": { bn: 300, color: 350 },
+  };
+  const precios = tabla[tamaño] || tabla["A4"];
+  const precioUnit = color === "color" ? precios.color : precios.bn;
+  const total = precioUnit * paginas * copias;
+  return { precioUnit, total };
+}
+
+function buildResumenPago(conv, precioUnit, total, linkPago) {
+  return (
+    `📋 *RESUMEN DE TU PEDIDO*\n` +
+    `────────────────────\n` +
+    `📄 Archivo: ${conv.archivo.nombre}\n` +
+    `📃 Páginas: ${conv.archivo.paginas}\n` +
+    `🎨 Tipo: ${conv.color === "color" ? "Color" : "Blanco y negro"}\n` +
+    `📐 Tamaño: ${conv.tamaño}\n` +
+    `🔢 Copias: ${conv.copias}\n` +
+    `────────────────────\n` +
+    `💲 Precio por hoja: $${precioUnit.toLocaleString("es-AR")}\n` +
+    `📊 ${conv.archivo.paginas} pág × ${conv.copias} cop × $${precioUnit} =\n` +
+    `💰 *TOTAL: $${total.toLocaleString("es-AR")}*\n` +
+    `────────────────────\n` +
+    `💳 *Pagá con Mercado Pago:*\n` +
+    `${linkPago}\n\n` +
+    `También podés transferir al alias:\n` +
+    `🏦 *almendra.2019*\n\n` +
+    `Avisanos cuando pagues y enviamos a imprimir enseguida 🖨️`
+  );
+}
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`🖨️ PrintBot escuchando en puerto ${PORT}`));
