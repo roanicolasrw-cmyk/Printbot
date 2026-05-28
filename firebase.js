@@ -64,4 +64,13 @@ async function actualizarPedido(id, datos) {
   await database.ref(`pedidos/${id}`).update({ ...datos, updatedAt: Date.now() });
 }
 
-module.exports = { guardarConversacion, obtenerConversacion, guardarPedido, actualizarPedido };
+async function obtenerPedidos() {
+  const database = initFirebase();
+  if (!database) return [];
+  const snap = await database.ref("pedidos").limitToLast(50).once("value");
+  const data = snap.val();
+  if (!data) return [];
+  return Object.values(data).reverse();
+}
+
+module.exports = { guardarConversacion, obtenerConversacion, guardarPedido, actualizarPedido, obtenerPedidos };

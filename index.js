@@ -6,16 +6,18 @@ require("dotenv").config();
 const express = require("express");
 const axios   = require("axios");
 const { procesarMensaje } = require("./gemini");
-const { guardarPedido, actualizarPedido, obtenerConversacion, guardarConversacion } = require("./firebase");
+const { guardarPedido, actualizarPedido, obtenerConversacion, guardarConversacion, obtenerPedidos } = require("./firebase");
 const { generarLinkPago } = require("./mercadopago");
 const { imprimirArchivo } = require("./printer");
 
 const app  = express();
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 const WHATSAPP_TOKEN    = process.env.WHATSAPP_TOKEN;
 const PHONE_NUMBER_ID   = process.env.PHONE_NUMBER_ID;
 const VERIFY_TOKEN      = process.env.WEBHOOK_VERIFY_TOKEN;
+const ADMIN_NUMBER      = "542804308136"; // Tu número configurado
 
 // ── VERIFICACIÓN DEL WEBHOOK (Meta lo llama 1 vez al registrar) ──────────────
 app.get("/webhook", (req, res) => {
@@ -99,6 +101,9 @@ app.post("/webhook", async (req, res) => {
 
       await guardarConversacion(from, conv);
       await enviarMensaje(from, analisis.respuesta);
+
+      // Notificar al admin
+      await enviarMensaje(ADMIN_NUMBER, `📎 *Nuevo archivo:* ${nombre} (${from}) envió "${fileName}" (${analisis.paginas} pág).`);
 
       // Enviar botones de respuesta rápida
       await enviarBotones(from,
@@ -194,7 +199,7 @@ app.post("/webhook", async (req, res) => {
       // Guardar pedido en Firebase
       const pedidoId = await guardarPedido({
         cliente: { nombre, telefono: from },
-        archivo: { nombre: conv.archivo.nombre, paginas: conv.archivo.paginas, mime: conv.archivo.mime },
+        archivo: { nombre: conv.archivo.nombre, paginas: conv.archivo.paginas, mime: conv.archivo.mime, buffer: conv.archivo.buffer },
         config:  { color: conv.color, tamaño: conv.tamaño, copias: num },
         precio:  { unitario: precioUnit, total },
         linkPago,
@@ -223,6 +228,7 @@ app.post("/webhook", async (req, res) => {
       // Si el cliente manda "listo" o "pague" o "pagué"
       if (/pagu[eé]|pag[uo]|listo|pagado/.test(textoUsuario)) {
         await enviarMensaje(from, "✅ ¡Gracias! Estamos verificando tu pago. En cuanto se confirme, imprimimos y te avisamos 🖨️");
+        await enviarMensaje(ADMIN_NUMBER, `💰 *Aviso de pago:* ${nombre} (${from}) dice que ya pagó $${conv.precio?.total}.`);
       }
       return;
     }
@@ -261,60 +267,149 @@ app.post("/mp-webhook", async (req, res) => {
     const conv        = await obtenerConversacion(telefono);
     if (!conv || conv.estado !== "esperando_pago") return;
 
-    console.log(`💰 Pago aprobado de ${telefono}: $${pago.transaction_amount}`);
-
-    conv.estado   = "pagado";
-    conv.pagoId   = data.id;
-    await guardarConversacion(telefono, conv);
-    await actualizarPedido(conv.pedidoId, { estado: "imprimiendo", pagoId: data.id });
-
-    // Notificar al cliente
-    await enviarMensaje(telefono,
-      `✅ *¡Pago confirmado!* $${pago.transaction_amount.toLocaleString("es-AR")}\n\n🖨️ Estamos imprimiendo tu pedido ahora mismo.\nTe avisamos cuando esté listo para retirar 📦`
-    );
-
-    // Enviar a imprimir
-    const fileBuffer = Buffer.from(conv.archivo.buffer, "base64");
-    await imprimirArchivo({
-      buffer:   fileBuffer,
-      mimeType: conv.archivo.mime,
-      nombre:   conv.archivo.nombre,
-      color:    conv.color === "color",
-      copias:   conv.copias,
-      tamaño:   conv.tamaño,
-    });
-
-    await actualizarPedido(conv.pedidoId, { estado: "imprimiendo" });
-
-    // Después de "imprimir" avisar listo (en producción vendría del evento de la impresora)
-    setTimeout(async () => {
-      const mins = Math.ceil((conv.archivo.paginas * conv.copias) / 10) * 2;
-      await enviarMensaje(telefono,
-        `🎉 *¡Tu pedido está listo!*\n📄 ${conv.archivo.nombre}\n📦 ${conv.copias} cop. ${conv.color === "color" ? "color" : "B&N"} ${conv.tamaño}\n\nPasá a retirar cuando quieras. ¡Gracias! 🙏`
-      );
-      await actualizarPedido(conv.pedidoId, { estado: "listo", listoEn: new Date().toISOString() });
-    }, Math.max(30000, conv.archivo.paginas * conv.copias * 1000)); // 1 seg por hoja mínimo 30s
+    ejecutarImpresion(conv, telefono, data.id, pago.transaction_amount);
 
   } catch (err) {
     console.error("Error MP webhook:", err);
   }
 });
 
+async function ejecutarImpresion(conv, telefono, pagoId, monto) {
+  console.log(`💰 Pago aprobado de ${telefono}: $${monto}`);
+
+  conv.estado   = "pagado";
+  conv.pagoId   = pagoId;
+  await guardarConversacion(telefono, conv);
+  await actualizarPedido(conv.pedidoId, { estado: "imprimiendo", pagoId: pagoId });
+
+  // Notificar al cliente
+  await enviarMensaje(telefono,
+    `✅ *¡Pago confirmado!* $${monto.toLocaleString("es-AR")}\n\n🖨️ Estamos imprimiendo tu pedido ahora mismo.\nTe avisamos cuando esté listo para retirar 📦`
+  );
+
+  // Notificar al admin
+  await enviarMensaje(ADMIN_NUMBER, `✅ *Pago confirmado:* ${conv.nombre} (${telefono}) pagó $${monto}. Imprimiendo...`);
+
+  // Enviar a imprimir
+  const fileBuffer = Buffer.from(conv.archivo.buffer, "base64");
+  await imprimirArchivo({
+    buffer:   fileBuffer,
+    mimeType: conv.archivo.mime,
+    nombre:   conv.archivo.nombre,
+    color:    conv.color === "color",
+    copias:   conv.copias,
+    tamaño:   conv.tamaño,
+  });
+
+  await actualizarPedido(conv.pedidoId, { estado: "imprimiendo" });
+
+  // Después de "imprimir" avisar listo (en producción vendría del evento de la impresora)
+  setTimeout(async () => {
+    await enviarMensaje(telefono,
+      `🎉 *¡Tu pedido está listo!*\n📄 ${conv.archivo.nombre}\n📦 ${conv.copias} cop. ${conv.color === "color" ? "color" : "B&N"} ${conv.tamaño}\n\nPasá a retirar cuando quieras. ¡Gracias! 🙏`
+    );
+    await actualizarPedido(conv.pedidoId, { estado: "listo", listoEn: new Date().toISOString() });
+  }, Math.max(30000, conv.archivo.paginas * conv.copias * 1000));
+}
+
 // ── PANEL WEB (ver pedidos) ───────────────────────────────────────────────────
-app.get("/", (req, res) => {
+app.get("/", async (req, res) => {
+  const pedidos = await obtenerPedidos();
+
+  const rows = pedidos.map(p => {
+    const statusColor = p.estado === 'pagado' || p.estado === 'imprimiendo' ? '#2ecc71' :
+                       p.estado === 'esperando_pago' ? '#f1c40f' : '#3498db';
+
+    return `
+      <tr style="border-bottom: 1px solid #333;">
+        <td style="padding: 12px;">${new Date(p.creadoEn).toLocaleString('es-AR')}</td>
+        <td style="padding: 12px;"><b>${p.cliente.nombre}</b><br><small>${p.cliente.telefono}</small></td>
+        <td style="padding: 12px;">${p.archivo.nombre}<br><small>${p.archivo.paginas} pág</small></td>
+        <td style="padding: 12px;">${p.config.tamaño} / ${p.config.color === 'color' ? '🎨' : '⬛'}<br>${p.config.copias} cop.</td>
+        <td style="padding: 12px;">$${p.precio.total}</td>
+        <td style="padding: 12px;"><span style="background: ${statusColor}; color: #000; padding: 4px 8px; border-radius: 4px; font-weight: bold;">${p.estado.toUpperCase()}</span></td>
+        <td style="padding: 12px;">
+          ${p.estado === 'esperando_pago' ? `
+            <form action="/admin/actualizar-pedido" method="POST" style="display:inline;">
+              <input type="hidden" name="id" value="${p.id}">
+              <input type="hidden" name="nuevoEstado" value="pagado_efectivo">
+              <button type="submit" style="background:#2ecc71; border:none; padding:8px; cursor:pointer; border-radius:4px; font-weight:bold;">Cobré Efectivo</button>
+            </form>
+          ` : ''}
+          ${p.estado === 'imprimiendo' || p.estado === 'pagado' ? `
+            <form action="/admin/actualizar-pedido" method="POST" style="display:inline;">
+              <input type="hidden" name="id" value="${p.id}">
+              <input type="hidden" name="nuevoEstado" value="listo">
+              <button type="submit" style="background:#3498db; border:none; padding:8px; cursor:pointer; border-radius:4px; color:white;">Listo</button>
+            </form>
+          ` : ''}
+        </td>
+      </tr>
+    `;
+  }).join('');
+
   res.send(`
-    <html><head><title>PrintBot</title>
+    <html><head><title>PrintBot Dashboard</title>
     <meta charset="utf-8">
-    <style>body{font-family:sans-serif;padding:20px;background:#0f0f0f;color:#eee}
-    h1{color:#25D366} code{background:#1a1a1a;padding:4px 8px;border-radius:4px}</style>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      body{font-family:sans-serif;padding:20px;background:#0f0f0f;color:#eee}
+      h1{color:#25D366}
+      table{width:100%; border-collapse:collapse; background:#1a1a1a; border-radius:8px; overflow:hidden}
+      th{background:#222; text-align:left; padding:12px; color:#25D366}
+      .card{background:#1a1a1a; padding:15px; border-radius:8px; margin-bottom:20px; border-left: 5px solid #25D366}
+    </style>
     </head><body>
-    <h1>🖨️ PrintBot Server</h1>
-    <p>✅ Servidor funcionando</p>
-    <p>Webhook URL: <code>POST /webhook</code></p>
-    <p>MP Webhook: <code>POST /mp-webhook</code></p>
+      <h1>🖨️ PrintBot Dashboard</h1>
+      <div class="card">
+        <b>Panel del Administrador</b><br>
+        Desde aquí podés gestionar los pedidos y confirmar pagos manuales.
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Fecha</th>
+            <th>Cliente</th>
+            <th>Archivo</th>
+            <th>Config</th>
+            <th>Total</th>
+            <th>Estado</th>
+            <th>Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.length > 0 ? rows : '<tr><td colspan="7" style="padding:20px; text-align:center;">No hay pedidos recientes</td></tr>'}
+        </tbody>
+      </table>
+
+      <script>
+        // Recargar cada 30 segundos
+        setTimeout(() => location.reload(), 30000);
+      </script>
     </body></html>
   `);
 });
+
+app.post("/admin/actualizar-pedido", async (req, res) => {
+  const { id, nuevoEstado } = req.body;
+  const pedidos = await obtenerPedidos();
+  const pedido = pedidos.find(p => p.id === id);
+
+  if (pedido) {
+    if (nuevoEstado === "pagado_efectivo") {
+      const conv = await obtenerConversacion(pedido.cliente.telefono);
+      if (conv) {
+        await ejecutarImpresion(conv, pedido.cliente.telefono, "EFECTIVO", pedido.precio.total);
+      }
+    } else {
+      await actualizarPedido(id, { estado: nuevoEstado });
+    }
+  }
+
+  res.redirect("/");
+});
+
 
 // ── HELPERS ──────────────────────────────────────────────────────────────────
 
