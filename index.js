@@ -309,36 +309,23 @@ async function ejecutarImpresion(conv, telefono, pagoId, monto) {
   conv.estado   = "pagado";
   conv.pagoId   = pagoId;
   await guardarConversacion(telefono, conv);
-  await actualizarPedido(conv.pedidoId, { estado: "imprimiendo", pagoId: pagoId });
+
+  // ACTUALIZACIÓN CRÍTICA:
+  // En lugar de intentar imprimir desde el servidor (que falla con "lp not found"),
+  // solo actualizamos el estado en Firebase. El AGENTE LOCAL se encargará de imprimir.
+  await actualizarPedido(conv.pedidoId, {
+    estado: "pagado",
+    pagoId: pagoId,
+    impresoLocal: false // Esto le indica al agente local que debe imprimirlo
+  });
 
   // Notificar al cliente
   await enviarMensaje(telefono,
-    `✅ *¡Pago confirmado!* $${monto.toLocaleString("es-AR")}\n\n🖨️ Estamos imprimiendo tu pedido ahora mismo.\nTe avisamos cuando esté listo para retirar 📦`
+    `✅ *¡Pago confirmado!* $${monto.toLocaleString("es-AR")}\n\n🖨️ El pedido fue enviado a la impresora del local.\nTe avisamos cuando esté listo para retirar 📦`
   );
 
   // Notificar al admin
-  await enviarMensaje(ADMIN_NUMBER, `✅ *Pago confirmado:* ${conv.nombre} (${telefono}) pagó $${monto}. Imprimiendo...`);
-
-  // Enviar a imprimir
-  const fileBuffer = Buffer.from(conv.archivo.buffer, "base64");
-  await imprimirArchivo({
-    buffer:   fileBuffer,
-    mimeType: conv.archivo.mime,
-    nombre:   conv.archivo.nombre,
-    color:    conv.color === "color",
-    copias:   conv.copias,
-    tamaño:   conv.tamaño,
-  });
-
-  await actualizarPedido(conv.pedidoId, { estado: "imprimiendo" });
-
-  // Después de "imprimir" avisar listo (en producción vendría del evento de la impresora)
-  setTimeout(async () => {
-    await enviarMensaje(telefono,
-      `🎉 *¡Tu pedido está listo!*\n📄 ${conv.archivo.nombre}\n📦 ${conv.copias} cop. ${conv.color === "color" ? "color" : "B&N"} ${conv.tamaño}\n\nPasá a retirar cuando quieras. ¡Gracias! 🙏`
-    );
-    await actualizarPedido(conv.pedidoId, { estado: "listo", listoEn: new Date().toISOString() });
-  }, Math.max(30000, conv.archivo.paginas * conv.copias * 1000));
+  await enviarMensaje(ADMIN_NUMBER, `✅ *Pago confirmado:* ${conv.nombre} (${telefono}) pagó $${monto}.`);
 }
 
 // ── PANEL WEB (ver pedidos) ───────────────────────────────────────────────────
