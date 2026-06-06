@@ -354,7 +354,7 @@ app.get("/", async (req, res) => {
             <form action="/admin/actualizar-pedido" method="POST" style="display:inline;">
               <input type="hidden" name="id" value="${p.id}">
               <input type="hidden" name="nuevoEstado" value="listo_para_imprimir">
-              <button type="submit" style="background:#3498db; border:none; padding:8px; cursor:pointer; border-radius:4px; font-weight:bold; color:white;">🖨️ IMPRIMIR</button>
+              <button type="submit" style="background:#3498db; border:none; padding:10px 15px; cursor:pointer; border-radius:4px; font-weight:bold; color:white; box-shadow: 0 4px 6px rgba(0,0,0,0.3);">🚀 MANDAR A IMPRIMIR</button>
             </form>
           ` : ''}
           ${p.estado === 'listo_para_imprimir' ? `
@@ -377,10 +377,10 @@ app.get("/", async (req, res) => {
       .card{background:#1a1a1a; padding:15px; border-radius:8px; margin-bottom:20px; border-left: 5px solid #25D366}
     </style>
     </head><body>
-      <h1>🖨️ PrintBot Dashboard</h1>
+      <h1>🖨️ PrintBot Dashboard <small style="font-size: 0.5em; color: #777;">v2.1</small></h1>
       <div class="card">
         <b>Panel del Administrador</b><br>
-        Desde aquí podés gestionar los pedidos y confirmar pagos manuales.
+        Gestioná tus pedidos aquí. Los pedidos en <span style="color: #2ecc71;">verde</span> ya están pagados y listos para enviar a la impresora.
       </div>
 
       <table>
