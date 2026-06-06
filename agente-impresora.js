@@ -1,72 +1,41 @@
-// ============================================================
-// PrintBot — Agente de Impresión Local (Windows)
-// ============================================================
-const admin = require("firebase-admin");
+const axios = require("axios");
 const ptp   = require("pdf-to-printer");
 const fs    = require("fs");
 const path  = require("path");
-const axios = require("axios");
 
-// --- CONFIGURACIÓN ---
-const PRINTER_NAME = "Microsoft Print to PDF"; // Cambiar por tu impresora real
-const FIREBASE_DB  = "https://print-bot-3e637-default-rtdb.firebaseio.com/";
-const KEY_FILENAME = "firebase-key.json";
-// ---------------------
+// CONFIGURACIÓN
+const SERVER_URL   = "https://printbot-apu0.onrender.com";
+const PRINTER_NAME = "Microsoft Print to PDF"; // O tu impresora real
+const INTERVALO    = 5000; // 5 segundos
 
-const keyPath = path.join(__dirname, KEY_FILENAME);
-
-if (!fs.existsSync(keyPath)) {
-    console.error(`❌ ERROR: No se encontró el archivo ${KEY_FILENAME} en esta carpeta.`);
-    process.exit(1);
-}
-
-try {
-    const serviceAccount = JSON.parse(fs.readFileSync(keyPath, "utf8"));
-    admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
-      databaseURL: FIREBASE_DB
-    });
-    console.log("🔥 Conectado a Firebase correctamente.");
-} catch (error) {
-    console.error("❌ Error al inicializar Firebase. Verificá que el JSON sea válido.");
-    console.error("Detalle:", error.message);
-    process.exit(1);
-}
-
-const db = admin.database();
-const pedidosRef = db.ref("pedidos");
-
-console.log("🚀 Agente de Impresión iniciado...");
+console.log("🚀 Agente de Polling iniciado...");
+console.log(`🔗 Conectado a: ${SERVER_URL}`);
 console.log(`🖨️  Impresora: ${PRINTER_NAME}`);
-console.log("⏳ Esperando pedidos pagados...");
 
-// Escuchar cambios
-pedidosRef.on("value", async (snapshot) => {
-    const pedidos = snapshot.val();
-    if (!pedidos) return;
-
-    for (let id in pedidos) {
-        const pedido = pedidos[id];
-
-        // Solo imprimir si está pagado y no impreso localmente
-        if ((pedido.estado === "pagado" || pedido.estado === "pagado_efectivo") && !pedido.impresoLocal) {
-            await procesarPedido(pedido, id);
-        }
-    }
-});
-
-async function procesarPedido(pedido, id) {
-    console.log(`\n📦 ¡Nuevo pedido! ID: ${id}`);
-    console.log(`📄 Archivo: ${pedido.archivo.nombre}`);
-
-    let tempPath;
+async function buscarPedidos() {
     try {
-        // 1. Crear archivo temporal
-        tempPath = path.join(__dirname, `temp_${id}.pdf`);
+        const res = await axios.get(`${SERVER_URL}/api/pedidos-pendientes`);
+        const pedidos = res.data;
+
+        if (pedidos.length > 0) {
+            console.log(`📦 Se encontraron ${pedidos.length} pedido(s).`);
+            for (let pedido of pedidos) {
+                await procesarPedido(pedido);
+            }
+        }
+    } catch (error) {
+        console.error("❌ Error conectando con el servidor:", error.message);
+    }
+}
+
+async function procesarPedido(pedido) {
+    console.log(`📄 Imprimiendo pedido ${pedido.id}...`);
+    const tempPath = path.join(__dirname, `temp_${pedido.id}.pdf`);
+
+    try {
+        // 1. Guardar PDF
         const buffer = Buffer.from(pedido.archivo.buffer, 'base64');
         fs.writeFileSync(tempPath, buffer);
-
-        console.log("🖨️  Mandando a la impresora...");
 
         // 2. Imprimir
         await ptp.print(tempPath, {
@@ -74,20 +43,18 @@ async function procesarPedido(pedido, id) {
             copies: pedido.config.copias || 1
         });
 
-        console.log("✅ Impreso con éxito.");
+        console.log(`✅ Pedido ${pedido.id} impreso con éxito.`);
 
-        // 3. Notificar a Firebase para no repetir
-        await pedidosRef.child(id).update({
-            impresoLocal: true,
-            estado: "listo",
-            impresoEn: new Date().toISOString()
-        });
+        // 3. Avisar al servidor para que lo saque de la cola
+        await axios.post(`${SERVER_URL}/api/marcar-impreso`, { id: pedido.id });
 
     } catch (error) {
-        console.error("❌ Error procesando pedido:", error.message);
+        console.error(`❌ Error procesando ${pedido.id}:`, error.message);
     } finally {
-        if (tempPath && fs.existsSync(tempPath)) {
-            fs.unlinkSync(tempPath);
-        }
+        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
     }
 }
+
+// Iniciar el ciclo de consulta
+setInterval(buscarPedidos, INTERVALO);
+buscarPedidos();
