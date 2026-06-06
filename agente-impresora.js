@@ -3,10 +3,20 @@ const ptp   = require("pdf-to-printer");
 const fs    = require("fs");
 const path  = require("path");
 
-// CONFIGURACIÓN
-const SERVER_URL   = "https://printbot-apu0.onrender.com";
-const PRINTER_NAME = "Microsoft Print to PDF";
-const INTERVALO    = 5000; // 5 segundos
+// --- CARGAR CONFIGURACIÓN DESDE ARCHIVO EXTERNO ---
+let CONFIG;
+try {
+    const configPath = path.join(__dirname, "config.json");
+    CONFIG = JSON.parse(fs.readFileSync(configPath, "utf8"));
+} catch (e) {
+    console.error("❌ ERROR: No se pudo leer el archivo config.json");
+    process.exit(1);
+}
+
+const SERVER_URL   = CONFIG.SERVER_URL;
+const PRINTER_NAME = CONFIG.PRINTER_NAME;
+const INTERVALO    = CONFIG.INTERVALO_POLLING || 5000;
+// --------------------------------------------------
 
 // Set para evitar disparar la misma impresión mientras se está procesando
 let pedidosEnProceso = new Set();

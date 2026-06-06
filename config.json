@@ -1,0 +1,5 @@
+{
+  "SERVER_URL": "https://printbot-apu0.onrender.com",
+  "PRINTER_NAME": "Microsoft Print to PDF",
+  "INTERVALO_POLLING": 5000
+}

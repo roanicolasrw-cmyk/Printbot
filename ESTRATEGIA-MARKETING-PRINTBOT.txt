@@ -1,0 +1,32 @@
+PROYECTO: PRINTBOT - SISTEMA AUTOMATIZADO DE IMPRESIONES VÍA WHATSAPP
+
+DESCRIPCIÓN GENERAL:
+PrintBot es una solución integral diseñada para librerías, centros de copiado e imprentas locales. Permite automatizar todo el proceso de recepción, cotización, cobro e impresión de documentos directamente desde WhatsApp, eliminando la necesidad de atención humana para tareas repetitivas.
+
+CARACTERÍSTICAS TÉCNICAS CLAVE (EL "CEREBRO"):
+1. IA con Google Gemini 1.5 Flash: El sistema no solo recibe archivos, sino que los "lee". Detecta automáticamente la cantidad de páginas, si el contenido es a color o blanco y negro, y sugiere el mejor formato de impresión.
+2. Integración con Mercado Pago: Genera links de pago automáticos. El sistema detecta el pago aprobado y solo entonces habilita la impresión.
+3. Agente Local Silencioso (Spooling): Un script liviano instalado en la PC del local consulta la nube y dispara la impresora física automáticamente sin que el dueño tenga que abrir el archivo o presionar Ctrl+P.
+4. Dashboard de Control: Panel web para que el administrador gestione pedidos, cobre en efectivo (manual) y supervise las ventas del día.
+
+VALOR AGREGADO PARA EL DUEÑO DEL NEGOCIO (EL "PITCH"):
+- Tu negocio abierto 24/7: Los clientes pueden enviar sus archivos y pagar a cualquier hora. El dueño solo tiene que entregar el sobre.
+- Adiós a las filas: Evita que la gente sature el local solo para imprimir un certificado o una factura.
+- Cero errores de cobro: El bot calcula el precio exacto basado en páginas y tipo de hoja (A4, A3, Doble Faz, etc.).
+- Privacidad: El dueño no necesita abrir los archivos personales de los clientes en su monitor; pasan directo de la nube a la impresora.
+
+MODELO DE NEGOCIO PROPUESTO:
+1. Fee de Instalación: Configuración de API de Meta, Mercado Pago y puesta a punto de la impresora.
+2. Abono Mensual (SaaS): Mantenimiento del servidor en la nube, uso de la IA y soporte técnico.
+
+MERCADO OBJETIVO:
+- Librerías de barrio.
+- Centros de copiado universitarios.
+- Locales de insumos de oficina.
+
+OBJETIVO DEL PROMPT EN AI STUDIO:
+Utilizar esta información para generar:
+- Guiones de venta (scripts para llamadas o visitas presenciales).
+- Estrategias de marketing digital.
+- Planes de escala (cómo manejar múltiples sucursales).
+- Comparativa de ahorro de costos para el cliente.
