@@ -426,6 +426,30 @@ app.post("/admin/actualizar-pedido", async (req, res) => {
   res.redirect("/");
 });
 
+// ── API PARA EL AGENTE LOCAL (POLLING) ───────────────────────────────────────
+app.get("/api/pedidos-pendientes", async (req, res) => {
+  try {
+    const pedidos = await obtenerPedidos();
+    // Filtramos los que están pagados pero no impresos localmente
+    const pendientes = pedidos.filter(p =>
+      (p.estado === "pagado" || p.estado === "pagado_efectivo") && !p.impresoLocal
+    );
+    res.json(pendientes);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/marcar-impreso", async (req, res) => {
+  const { id } = req.body;
+  await actualizarPedido(id, {
+    impresoLocal: true,
+    estado: "listo",
+    impresoEn: new Date().toISOString()
+  });
+  res.json({ ok: true });
+});
+
 
 // ── HELPERS ──────────────────────────────────────────────────────────────────
 
