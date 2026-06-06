@@ -5,10 +5,13 @@ const path  = require("path");
 
 // CONFIGURACIÓN
 const SERVER_URL   = "https://printbot-apu0.onrender.com";
-const PRINTER_NAME = "Microsoft Print to PDF"; // O tu impresora real
+const PRINTER_NAME = "Microsoft Print to PDF";
 const INTERVALO    = 5000; // 5 segundos
 
-console.log("🚀 Agente de Polling iniciado...");
+// Set para evitar disparar la misma impresión mientras se está procesando
+let pedidosEnProceso = new Set();
+
+console.log("🚀 Agente de Polling v2.1 iniciado...");
 console.log(`🔗 Conectado a: ${SERVER_URL}`);
 console.log(`🖨️  Impresora: ${PRINTER_NAME}`);
 
@@ -18,40 +21,54 @@ async function buscarPedidos() {
         const pedidos = res.data;
 
         if (pedidos.length > 0) {
-            console.log(`📦 Se encontraron ${pedidos.length} pedido(s).`);
             for (let pedido of pedidos) {
-                await procesarPedido(pedido);
+                // Verificar si ya lo estamos procesando localmente para evitar duplicados
+                if (!pedidosEnProceso.has(pedido.id)) {
+                    pedidosEnProceso.add(pedido.id);
+                    await procesarPedido(pedido);
+                }
             }
         }
     } catch (error) {
-        console.error("❌ Error conectando con el servidor:", error.message);
+        console.error("❌ Error de conexión:", error.message);
     }
 }
 
 async function procesarPedido(pedido) {
-    console.log(`📄 Imprimiendo pedido ${pedido.id}...`);
+    console.log(`\n📄 Procesando pedido ${pedido.id}...`);
     const tempPath = path.join(__dirname, `temp_${pedido.id}.pdf`);
 
     try {
-        // 1. Guardar PDF
+        // 1. Guardar PDF temporal
         const buffer = Buffer.from(pedido.archivo.buffer, 'base64');
         fs.writeFileSync(tempPath, buffer);
 
-        // 2. Imprimir
+        console.log(`🖨️  Enviando "${pedido.archivo.nombre}" a la impresora...`);
+
+        // 2. Mandar a imprimir con parámetros de color
         await ptp.print(tempPath, {
             printer: PRINTER_NAME,
-            copies: pedido.config.copias || 1
+            copies: pedido.config.copias || 1,
+            color: pedido.config.color === "color" // Le indica al driver si usar color
         });
 
-        console.log(`✅ Pedido ${pedido.id} impreso con éxito.`);
+        console.log(`✅ Impresión completada para pedido ${pedido.id}.`);
 
-        // 3. Avisar al servidor para que lo saque de la cola
+        // 3. Avisar al servidor para que lo marque como terminado definitivamente
         await axios.post(`${SERVER_URL}/api/marcar-impreso`, { id: pedido.id });
 
+        // Liberar el pedido del bloqueo local
+        pedidosEnProceso.delete(pedido.id);
+
     } catch (error) {
-        console.error(`❌ Error procesando ${pedido.id}:`, error.message);
+        console.error(`❌ Error procesando pedido ${pedido.id}:`, error.message);
+        // Si falla, lo liberamos para que pueda reintentar en el próximo ciclo
+        pedidosEnProceso.delete(pedido.id);
     } finally {
-        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        // Limpiar archivo temporal
+        if (fs.existsSync(tempPath)) {
+            try { fs.unlinkSync(tempPath); } catch(e) {}
+        }
     }
 }
 
