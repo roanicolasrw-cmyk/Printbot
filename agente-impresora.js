@@ -13,17 +13,18 @@ try {
     process.exit(1);
 }
 
-const SERVER_URL   = CONFIG.SERVER_URL;
-const PRINTER_NAME = CONFIG.PRINTER_NAME;
-const INTERVALO    = CONFIG.INTERVALO_POLLING || 5000;
+const SERVER_URL    = CONFIG.SERVER_URL;
+const PRINTER_BN    = CONFIG.PRINTER_BN;
+const PRINTER_COLOR = CONFIG.PRINTER_COLOR;
+const INTERVALO     = CONFIG.INTERVALO_POLLING || 5000;
 // --------------------------------------------------
 
-// Set para evitar disparar la misma impresión mientras se está procesando
 let pedidosEnProceso = new Set();
 
-console.log("🚀 Agente de Polling v2.1 iniciado...");
-console.log(`🔗 Conectado a: ${SERVER_URL}`);
-console.log(`🖨️  Impresora: ${PRINTER_NAME}`);
+console.log(`\n🚀 Agente "${CONFIG.NOMBRE_NEGOCIO}" iniciado...`);
+console.log(`⬛ Impresora B&N: ${PRINTER_BN}`);
+console.log(`🎨 Impresora Color: ${PRINTER_COLOR}`);
+console.log(`🔗 Servidor: ${SERVER_URL}\n`);
 
 async function buscarPedidos() {
     try {
@@ -32,7 +33,6 @@ async function buscarPedidos() {
 
         if (pedidos.length > 0) {
             for (let pedido of pedidos) {
-                // Verificar si ya lo estamos procesando localmente para evitar duplicados
                 if (!pedidosEnProceso.has(pedido.id)) {
                     pedidosEnProceso.add(pedido.id);
                     await procesarPedido(pedido);
@@ -45,43 +45,36 @@ async function buscarPedidos() {
 }
 
 async function procesarPedido(pedido) {
-    console.log(`\n📄 Procesando pedido ${pedido.id}...`);
+    console.log(`📄 Procesando: ${pedido.archivo.nombre} (${pedido.config.color})`);
     const tempPath = path.join(__dirname, `temp_${pedido.id}.pdf`);
 
     try {
-        // 1. Guardar PDF temporal
         const buffer = Buffer.from(pedido.archivo.buffer, 'base64');
         fs.writeFileSync(tempPath, buffer);
 
-        console.log(`🖨️  Enviando "${pedido.archivo.nombre}" a la impresora...`);
+        // Selección inteligente de impresora
+        const printerToUse = pedido.config.color === "color" ? PRINTER_COLOR : PRINTER_BN;
+        console.log(`🖨️  Enviando a: ${printerToUse}...`);
 
-        // 2. Mandar a imprimir con parámetros de color
         await ptp.print(tempPath, {
-            printer: PRINTER_NAME,
+            printer: printerToUse,
             copies: pedido.config.copias || 1,
-            color: pedido.config.color === "color" // Le indica al driver si usar color
+            color: pedido.config.color === "color"
         });
 
-        console.log(`✅ Impresión completada para pedido ${pedido.id}.`);
-
-        // 3. Avisar al servidor para que lo marque como terminado definitivamente
+        console.log(`✅ Impresión completada.`);
         await axios.post(`${SERVER_URL}/api/marcar-impreso`, { id: pedido.id });
-
-        // Liberar el pedido del bloqueo local
         pedidosEnProceso.delete(pedido.id);
 
     } catch (error) {
-        console.error(`❌ Error procesando pedido ${pedido.id}:`, error.message);
-        // Si falla, lo liberamos para que pueda reintentar en el próximo ciclo
+        console.error(`❌ Error:`, error.message);
         pedidosEnProceso.delete(pedido.id);
     } finally {
-        // Limpiar archivo temporal
         if (fs.existsSync(tempPath)) {
             try { fs.unlinkSync(tempPath); } catch(e) {}
         }
     }
 }
 
-// Iniciar el ciclo de consulta
 setInterval(buscarPedidos, INTERVALO);
 buscarPedidos();
