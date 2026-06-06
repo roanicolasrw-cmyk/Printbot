@@ -310,22 +310,20 @@ async function ejecutarImpresion(conv, telefono, pagoId, monto) {
   conv.pagoId   = pagoId;
   await guardarConversacion(telefono, conv);
 
-  // ACTUALIZACIÓN CRÍTICA:
-  // En lugar de intentar imprimir desde el servidor (que falla con "lp not found"),
-  // solo actualizamos el estado en Firebase. El AGENTE LOCAL se encargará de imprimir.
+  // ACTUALIZACIÓN: Marcamos como pagado, pero el admin debe dar el "Ok" para imprimir
   await actualizarPedido(conv.pedidoId, {
     estado: "pagado",
     pagoId: pagoId,
-    impresoLocal: false // Esto le indica al agente local que debe imprimirlo
+    impresoLocal: false
   });
 
   // Notificar al cliente
   await enviarMensaje(telefono,
-    `✅ *¡Pago confirmado!* $${monto.toLocaleString("es-AR")}\n\n🖨️ El pedido fue enviado a la impresora del local.\nTe avisamos cuando esté listo para retirar 📦`
+    `✅ *¡Pago confirmado!* $${monto.toLocaleString("es-AR")}\n\n🖨️ Ya recibimos tu pedido. En breve el administrador lo enviará a la impresora y te avisaremos cuando esté listo 📦`
   );
 
   // Notificar al admin
-  await enviarMensaje(ADMIN_NUMBER, `✅ *Pago confirmado:* ${conv.nombre} (${telefono}) pagó $${monto}.`);
+  await enviarMensaje(ADMIN_NUMBER, `💰 *Pago confirmado:* ${conv.nombre} (${telefono}) pagó $${monto}. Pendiente de aprobación para imprimir.`);
 }
 
 // ── PANEL WEB (ver pedidos) ───────────────────────────────────────────────────
@@ -352,12 +350,15 @@ app.get("/", async (req, res) => {
               <button type="submit" style="background:#2ecc71; border:none; padding:8px; cursor:pointer; border-radius:4px; font-weight:bold;">Cobré Efectivo</button>
             </form>
           ` : ''}
-          ${p.estado === 'imprimiendo' || p.estado === 'pagado' ? `
+          ${p.estado === 'pagado' || p.estado === 'pagado_efectivo' ? `
             <form action="/admin/actualizar-pedido" method="POST" style="display:inline;">
               <input type="hidden" name="id" value="${p.id}">
-              <input type="hidden" name="nuevoEstado" value="listo">
-              <button type="submit" style="background:#3498db; border:none; padding:8px; cursor:pointer; border-radius:4px; color:white;">Listo</button>
+              <input type="hidden" name="nuevoEstado" value="listo_para_imprimir">
+              <button type="submit" style="background:#3498db; border:none; padding:8px; cursor:pointer; border-radius:4px; font-weight:bold; color:white;">🖨️ IMPRIMIR</button>
             </form>
+          ` : ''}
+          ${p.estado === 'listo_para_imprimir' ? `
+            <span style="color: #3498db; font-weight: bold;">⏳ Enviando a PC...</span>
           ` : ''}
         </td>
       </tr>
@@ -430,9 +431,9 @@ app.post("/admin/actualizar-pedido", async (req, res) => {
 app.get("/api/pedidos-pendientes", async (req, res) => {
   try {
     const pedidos = await obtenerPedidos();
-    // Filtramos los que están pagados pero no impresos localmente
+    // AHORA SOLO filtramos los que el administrador aprobó manualmente
     const pendientes = pedidos.filter(p =>
-      (p.estado === "pagado" || p.estado === "pagado_efectivo") && !p.impresoLocal
+      p.estado === "listo_para_imprimir" && !p.impresoLocal
     );
     res.json(pendientes);
   } catch (err) {
