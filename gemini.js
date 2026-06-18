@@ -71,7 +71,7 @@ CONSEJOS PARA RESPONDER:
 }
 
 async function callGemini(parts) {
-  const url = `https://generativelanguage.googleapis.com/v1/models/${MODEL}:generateContent?key=${GEMINI_KEY}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`;
 
   const body = {
     contents: [{ parts }],
