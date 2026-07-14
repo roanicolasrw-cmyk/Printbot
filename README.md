@@ -85,4 +85,4 @@ Distribuido bajo la **Licencia MIT**. Consulta el archivo `LICENSE` para más de
 ---
 
 **Desarrollado con ❤️ para optimizar negocios locales.**
-[LinkedIn Profile](https://www.linkedin.com/in/tu-perfil) | [GitHub](https://github.com/roanicolasrw-cmyk)
+[LinkedIn Profile](https://www.linkedin.com/in/nicolas-roa-rw) | [GitHub](https://github.com/roanicolasrw-cmyk)

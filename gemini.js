@@ -1,35 +1,31 @@
-// ============================================================
-// gemini.js — Agente IA con Google Gemini
-// ============================================================
 const axios = require("axios");
 
-const GEMINI_KEY = process.env.GEMINI_API_KEY;
+const API_KEY = process.env.GEMINI_API_KEY;
 const MODEL = "gemini-1.5-flash";
 
+/**
+ * Handles communication with Google Gemini for file analysis and conversation.
+ */
 async function procesarMensaje({ tipo, buffer, mimeType, fileName, texto, conv, paginasForzadas }) {
 
-  // ── ANALIZAR ARCHIVO ────────────────────────────────────────────────────────
   if (tipo === "analizar_archivo") {
-    const esImagen = mimeType.startsWith("image/");
-    const esPDF    = mimeType === "application/pdf";
-    const esDoc    = mimeType.includes("word") || mimeType.includes("officedocument") || fileName.endsWith(".docx") || fileName.endsWith(".doc");
+    const isImage = mimeType.startsWith("image/");
 
     const prompt = `Analizá este archivo para una imprenta.
 Nombre: ${fileName}
 Tipo: ${mimeType}
-${paginasForzadas ? `El documento tiene exactamente ${paginasForzadas} páginas.` : ""}
+${paginasForzadas ? `Páginas: ${paginasForzadas}` : ""}
 
-Respondé SOLO con JSON válido, así:
+Responde estrictamente en formato JSON:
 {
   "paginas": ${paginasForzadas || 1},
-  "tieneColor": <true o false>,
-  "respuesta": "Recibí tu archivo con ${paginasForzadas || 1} páginas. ¿Lo querés a color o blanco y negro?"
+  "tieneColor": boolean,
+  "respuesta": "string descriptivo para el cliente"
 }`;
 
     const parts = [{ text: prompt }];
 
-    // Solo mandamos imagen para detectar color, para PDF ya tenemos las páginas exactas
-    if (esImagen && buffer) {
+    if (isImage && buffer) {
       parts.push({
         inline_data: {
           mime_type: mimeType,
@@ -38,63 +34,47 @@ Respondé SOLO con JSON válido, así:
       });
     }
 
-    const res = await callGemini(parts);
+    const responseText = await callGemini(parts);
     try {
-      const jsonStr = res.replace(/```json|```/gi, "").trim();
-      return JSON.parse(jsonStr);
+      const cleaned = responseText.replace(/```json|```/gi, "").trim();
+      return JSON.parse(cleaned);
     } catch (e) {
       return {
         paginas: paginasForzadas || 1,
-        tieneColor: esImagen,
+        tieneColor: isImage,
         respuesta: `Recibí "${fileName}" (${paginasForzadas || 1} pág) ✅ ¿Color o B&N?`,
       };
     }
   }
 
-  // ── RESPONDER CONSULTA LIBRE ────────────────────────────────────────────────
   if (tipo === "responder_consulta") {
-    const prompt = `Sos PrintBot, agente IA de una librería argentina (hablá en criollo).
+    const prompt = `Sos PrintBot, asistente de imprenta.
 Estado: ${conv.estado}
-Archivo: ${conv.archivo?.nombre} (${conv.archivo?.paginas} pág)
-Config actual: ${conv.tamaño}, ${conv.color}, ${conv.copias} copias.
+Archivo: ${conv.archivo?.nombre}
+Cliente dice: "${texto}"
+Responde breve (máx 3 líneas) y amable.`;
 
-El cliente dice: "${texto}"
-
-CONSEJOS PARA RESPONDER:
-- Si pregunta por el tamaño de hoja: Explicá que si es un PDF, nosotros lo "escalamos" para que entre en el tamaño elegido (A4, A3, etc.).
-- Si es un Word: Mencioná que cambiar el tamaño de hoja puede mover los márgenes y cambiar la cantidad de páginas.
-- Respondé brevemente (máximo 3 líneas). Sea amable y servicial.`;
-
-    const respuesta = await callGemini([{ text: prompt }]);
-    return { respuesta };
+    const responseText = await callGemini([{ text: prompt }]);
+    return { respuesta: responseText };
   }
 }
 
 async function callGemini(parts) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_KEY}`;
-
-  const body = {
-    contents: [{ parts }],
-    generationConfig: {
-        temperature: 0.4,
-        topK: 32,
-        topP: 1,
-        maxOutputTokens: 1024,
-    }
-  };
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${API_KEY}`;
 
   try {
-    const res = await axios.post(url, body, {
-      headers: { "Content-Type": "application/json" }
+    const { data } = await axios.post(url, {
+      contents: [{ parts }],
+      generationConfig: {
+        temperature: 0.4,
+        maxOutputTokens: 1024,
+      }
     });
 
-    if (res.data.candidates && res.data.candidates[0].content) {
-      return res.data.candidates[0].content.parts[0].text;
-    }
-    throw new Error("Respuesta inválida de Gemini");
+    return data.candidates?.[0]?.content?.parts?.[0]?.text || "Lo siento, hubo un error.";
   } catch (err) {
-    console.error("Error calling Gemini:", err.response?.data || err.message);
-    return "Lo siento, tuve un error al procesar tu mensaje.";
+    console.error("Gemini API Error:", err.response?.data || err.message);
+    return "Error de procesamiento.";
   }
 }
 
