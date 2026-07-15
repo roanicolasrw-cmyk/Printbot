@@ -4,28 +4,29 @@
 
 ---
 
-## 🌟 Propuesta de Valor
-- **Cero Filas:** Los clientes no necesitan esperar a ser atendidos.
-- **Cobros Asegurados:** El sistema solo imprime una vez confirmado el pago.
-- **IA de Vanguardia:** Uso de Google Gemini para entender lenguaje natural ("Haceme 2 copias de este PDF en color").
-- **Versatilidad Técnica:** Transición fluida de una arquitectura basada en código (Node.js/Render) hacia un ecosistema ágil (Make.com).
+## El Problema
+Las imprentas y gráficas suelen estar saturadas por procesos manuales: recibir archivos por WhatsApp o mail, calcular costos a ojo, esperar que el cliente pague en mostrador y recién ahí mandar a imprimir. Esto genera filas, errores en el cobro y pérdida de tiempo tanto para el dueño como para el cliente.
+
+## La Solución
+**PrintBot** nace para automatizar todo ese flujo. El cliente envía su archivo por WhatsApp, una IA entiende qué necesita, Mercado Pago gestiona el cobro y, una vez aprobado, el archivo se imprime solo en el local. Sin vueltas, sin errores y funcionando las 24 horas.
+
+## Arquitectura del Sistema
+
+```mermaid
+graph TD
+    User((Cliente)) -->|Envía PDF/Foto| WA[WhatsApp API]
+    WA -->|Webhook| Cloud[Cerebro Node.js / Make.com]
+    Cloud -->|Analiza| IA[Google Gemini]
+    IA -->|Cotiza| Cloud
+    Cloud -->|Link de Pago| User
+    User -->|Paga| MP[Mercado Pago]
+    MP -->|Confirma| Cloud
+    Cloud -->|Notifica| DB[(Firebase)]
+    DB <-->|Sync| Agent[Agente Local en PC]
+    Agent -->|Imprime| Printer(Impresora Física)
+```
 
 ---
-
-## 🛠️ Arquitectura del Sistema
-
-El proyecto se divide en dos componentes principales que se sincronizan en tiempo real:
-
-### 1. El Cerebro (Nube / Cloud)
-- **WhatsApp Business API:** Interfaz de comunicación oficial con el usuario.
-- **Google Gemini (IA):** Analiza el contenido de los mensajes y archivos para extraer: número de páginas, tipo de impresión (B&N o Color) y cantidad de copias.
-- **Mercado Pago API:** Genera links de pago y procesa webhooks de confirmación.
-- **Firebase Realtime Database:** Actúa como el puente de datos instantáneo entre la nube y el hardware local.
-
-### 2. El Agente Local (Hardware / Windows)
-- **Script Node.js:** Un servicio ligero que corre en la PC del local.
-- **Escucha Activa:** Monitorea Firebase y, al detectar un pago exitoso, descarga el archivo.
-- **Driver Bridge:** Se comunica con la cola de impresión de Windows para enviar el trabajo a la impresora correspondiente.
 
 ---
 
@@ -60,11 +61,8 @@ El proyecto se divide en dos componentes principales que se sincronizan en tiemp
 
 ---
 
-## 📈 Evolución y Escalabilidad
-Actualmente, el proyecto está migrando su lógica central hacia **Make.com**. Esta evolución permite:
-1. **Mayor Velocidad de Despliegue:** Dar de alta un nuevo cliente en minutos.
-2. **Monitoreo Visual:** Ver el flujo de cada pedido en tiempo real.
-3. **Mantenimiento Simplificado:** Menos dependencia de servidores dedicados y mayor robustez ante cambios en las APIs externas.
+## 📈 Evolución
+Originalmente desarrollado como un servidor completo en Node.js, el proyecto permite una integración híbrida con herramientas de automatización como **Make.com**. Esto facilita el escalado para nuevos clientes y permite un monitoreo visual de cada pedido en tiempo real.
 
 ---
 
